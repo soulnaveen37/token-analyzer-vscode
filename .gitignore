@@ -1,0 +1,10 @@
+node_modules/
+dist/
+coverage/
+*.log
+.eslintcache
+.DS_Store
+reports/
+report.json
+.token-analyzer/
+temp-*/
