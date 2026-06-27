@@ -3,6 +3,8 @@ import { TokenUsage, TokenUsageReport, ComponentUsageReport, HardcodedViolation 
 export class UsageRegistry {
   private usages: TokenUsage[] = [];
   private violations: HardcodedViolation[] = [];
+  private tailwindClasses: any[] = [];
+  private componentInstances: any[] = [];
 
   /**
    * Registers a token usage.
@@ -16,6 +18,22 @@ export class UsageRegistry {
    */
   registerViolation(violation: HardcodedViolation): void {
     this.violations.push(violation);
+  }
+
+  registerTailwindClass(cls: any): void {
+    this.tailwindClasses.push(cls);
+  }
+
+  registerComponentInstance(inst: any): void {
+    this.componentInstances.push(inst);
+  }
+
+  getTailwindClasses(): any[] {
+    return this.tailwindClasses;
+  }
+
+  getComponentInstances(): any[] {
+    return this.componentInstances;
   }
 
   /**

@@ -6,9 +6,11 @@ import { Components } from './pages/Components.js';
 import { Files } from './pages/Files.js';
 import { Validation } from './pages/Validation.js';
 import { Settings } from './pages/Settings.js';
-import { Layout, CheckSquare, Layers, FileCode, ShieldCheck, Sun, Moon, Settings as SettingsIcon } from 'lucide-react';
+import { Tailwind } from './pages/Tailwind.js';
+import { Figma } from './pages/Figma.js';
+import { Layout, CheckSquare, Layers, FileCode, ShieldCheck, Sun, Moon, Wind, Settings as SettingsIcon, Upload } from 'lucide-react';
 
-type TabType = 'overview' | 'tokens' | 'components' | 'files' | 'validation' | 'settings';
+type TabType = 'overview' | 'tokens' | 'components' | 'files' | 'tailwind' | 'validation' | 'settings' | 'figma';
 
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TabType>('overview');
@@ -36,19 +38,23 @@ export const App: React.FC = () => {
   const renderContent = () => {
     switch (activeTab) {
       case 'overview':
-        return <Overview />;
+        return <Overview onNavigate={setActiveTab} />;
       case 'tokens':
         return <Tokens />;
       case 'components':
         return <Components />;
       case 'files':
         return <Files />;
+      case 'tailwind':
+        return <Tailwind />;
       case 'validation':
         return <Validation />;
       case 'settings':
         return <Settings />;
+      case 'figma':
+        return <Figma />;
       default:
-        return <Overview />;
+        return <Overview onNavigate={setActiveTab} />;
     }
   };
 
@@ -93,6 +99,13 @@ export const App: React.FC = () => {
                 <span>Files</span>
               </a>
               <a
+                onClick={() => setActiveTab('tailwind')}
+                className={`nav-item ${activeTab === 'tailwind' ? 'active' : ''}`}
+              >
+                <Wind size={18} />
+                <span>Tailwind Styles</span>
+              </a>
+              <a
                 onClick={() => setActiveTab('validation')}
                 className={`nav-item ${activeTab === 'validation' ? 'active' : ''}`}
               >
@@ -105,6 +118,13 @@ export const App: React.FC = () => {
               >
                 <SettingsIcon size={18} />
                 <span>Settings</span>
+              </a>
+              <a
+                onClick={() => setActiveTab('figma')}
+                className={`nav-item ${activeTab === 'figma' ? 'active' : ''}`}
+              >
+                <Upload size={18} />
+                <span>Figma Sync</span>
               </a>
             </nav>
           </div>

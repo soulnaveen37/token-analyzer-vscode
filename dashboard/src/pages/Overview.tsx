@@ -3,7 +3,11 @@ import { useReport } from '../components/ReportProvider.js';
 import { ResponsiveContainer, PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip, Legend } from 'recharts';
 import { ShieldCheck, FileText, Blocks, Layout, Copy, AlertTriangle, CheckCircle } from 'lucide-react';
 
-export const Overview: React.FC = () => {
+interface OverviewProps {
+  onNavigate: (tab: 'overview' | 'tokens' | 'components' | 'files' | 'validation' | 'settings') => void;
+}
+
+export const Overview: React.FC<OverviewProps> = ({ onNavigate }) => {
   const { report, error, loading } = useReport();
 
   if (loading) {
@@ -78,31 +82,58 @@ export const Overview: React.FC = () => {
             <span>React Components: <strong>{summary.componentsScanned}</strong></span>
           </div>
         </div>
+
+        {/* Health Score Explainer & Improvements notification */}
+        <div style={{
+          borderLeft: '1px solid rgba(255,255,255,0.1)',
+          paddingLeft: '24px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '8px',
+          maxWidth: '380px',
+          fontSize: '0.8rem',
+          color: 'rgba(255,255,255,0.6)'
+        }}>
+          <h4 style={{ margin: 0, color: '#f3f4f6', fontWeight: '600', fontSize: '0.85rem' }}>How is this score measured?</h4>
+          <p style={{ margin: 0 }}>
+            Starts at <strong>100%</strong>. Points are deducted for:
+          </p>
+          <ul style={{ margin: '2px 0', paddingLeft: '16px', display: 'flex', flexDirection: 'column', gap: '2px' }}>
+            <li>Hardcoded violations: <strong style={{ color: '#f87171' }}>-2% each</strong></li>
+            <li>Unused registry tokens: <strong style={{ color: '#fbbf24' }}>-0.5% each</strong></li>
+          </ul>
+          <h4 style={{ margin: '6px 0 0 0', color: '#f3f4f6', fontWeight: '600', fontSize: '0.85rem' }}>💡 Actionable Improvements</h4>
+          <ol style={{ margin: '2px 0', paddingLeft: '16px', display: 'flex', flexDirection: 'column', gap: '2px' }}>
+            <li>Replace hardcoded colors/dimensions with matching design tokens.</li>
+            <li>Prune unused variable declarations to reduce bundle size.</li>
+            <li>Merge duplicate token definitions.</li>
+          </ol>
+        </div>
       </div>
 
       {/* Summary Cards Grid */}
       <div className="metrics-grid">
-        <div className="metric-card glass">
+        <div className="metric-card glass" style={{ cursor: 'pointer' }} onClick={() => onNavigate('tokens')}>
           <div className="card-icon bg-blue-glow"><Layout size={24} /></div>
           <div className="card-val">{summary.totalTokens}</div>
           <div className="card-lbl">Total Tokens</div>
         </div>
-        <div className="metric-card glass">
+        <div className="metric-card glass" style={{ cursor: 'pointer' }} onClick={() => onNavigate('tokens')}>
           <div className="card-icon bg-green-glow"><CheckCircle size={24} /></div>
           <div className="card-val">{summary.usedTokens}</div>
           <div className="card-lbl">Used Tokens</div>
         </div>
-        <div className="metric-card glass">
+        <div className="metric-card glass" style={{ cursor: 'pointer' }} onClick={() => onNavigate('tokens')}>
           <div className="card-icon bg-yellow-glow"><AlertTriangle size={24} /></div>
           <div className="card-val">{summary.unusedTokens}</div>
           <div className="card-lbl">Unused Tokens</div>
         </div>
-        <div className="metric-card glass">
+        <div className="metric-card glass" style={{ cursor: 'pointer' }} onClick={() => onNavigate('validation')}>
           <div className="card-icon bg-purple-glow"><Copy size={24} /></div>
           <div className="card-val">{duplicateValues.length}</div>
           <div className="card-lbl">Duplicate Values</div>
         </div>
-        <div className="metric-card glass">
+        <div className="metric-card glass" style={{ cursor: 'pointer' }} onClick={() => onNavigate('validation')}>
           <div className="card-icon bg-red-glow"><AlertTriangle size={24} /></div>
           <div className="card-val">{summary.totalViolations}</div>
           <div className="card-lbl">Hardcoded Values</div>

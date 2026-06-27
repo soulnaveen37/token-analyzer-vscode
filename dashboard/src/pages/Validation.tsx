@@ -6,6 +6,34 @@ export const Validation: React.FC = () => {
   const { report } = useReport();
   const [severityFilter, setSeverityFilter] = useState<'all' | 'error' | 'warning' | 'info'>('all');
   const [ruleFilter, setRuleFilter] = useState<string>('all');
+  const [fixingId, setFixingId] = useState<string | null>(null);
+
+  const handleQuickFix = async (item: any) => {
+    if (!item.rawFilePath || !item.expectedToken) return;
+    try {
+      setFixingId(item.id);
+      const res = await fetch('/api/refactor', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filePath: item.rawFilePath,
+          line: item.line,
+          column: item.column,
+          oldValue: item.oldValue,
+          replacementToken: item.expectedToken
+        })
+      });
+      if (!res.ok) {
+        throw new Error('Refactoring failed on backend.');
+      }
+      // Trigger a silent API reload of the report info
+      await fetch('/api/report');
+    } catch (err: any) {
+      alert(`Error fixing styling: ${err.message}`);
+    } finally {
+      setFixingId(null);
+    }
+  };
 
   const violations = report?.violations || [];
   const unusedTokens = report?.unusedTokens || [];
@@ -24,6 +52,10 @@ export const Validation: React.FC = () => {
       component: string;
       value: string;
       expectedToken?: string;
+      rawFilePath?: string;
+      line?: number;
+      column?: number;
+      oldValue?: string;
     }> = [];
 
     // 1. Add Unused Tokens
@@ -88,7 +120,11 @@ export const Validation: React.FC = () => {
           : 'Unknown',
         component: v.component || 'Global',
         value: v.currentValue || '',
-        expectedToken: v.expectedToken,
+        expectedToken: v.expectedToken || (matchingToken ? matchingToken.name : undefined),
+        rawFilePath: v.filePath,
+        line: v.line ?? 1,
+        column: v.column ?? 1,
+        oldValue: v.currentValue || '',
       });
     });
 
@@ -209,12 +245,13 @@ export const Validation: React.FC = () => {
                 <th>Target Node</th>
                 <th>Message</th>
                 <th>Recommended Action</th>
+                <th>Action</th>
               </tr>
             </thead>
             <tbody>
               {filteredItems.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="empty-cell text-success font-semibold">
+                  <td colSpan={6} className="empty-cell text-success font-semibold">
                     <CheckCircle className="inline mr-2 text-success" size={18} />
                     All diagnostic rules passed! Clean design tokens codebase.
                   </td>
@@ -240,6 +277,28 @@ export const Validation: React.FC = () => {
                     <td>
                       <span className="text-indigo text-xs font-semibold">{item.suggestion}</span>
                     </td>
+                    <td>
+                      {item.expectedToken ? (
+                        <button
+                          disabled={fixingId !== null}
+                          onClick={() => handleQuickFix(item)}
+                          style={{
+                            backgroundColor: fixingId === item.id ? '#4b5563' : '#6366f1',
+                            color: '#ffffff',
+                            border: 'none',
+                            borderRadius: '4px',
+                            padding: '4px 8px',
+                            fontSize: '0.75rem',
+                            fontWeight: 'bold',
+                            cursor: fixingId !== null ? 'not-allowed' : 'pointer'
+                          }}
+                        >
+                          {fixingId === item.id ? 'Fixing...' : `Fix to --${item.expectedToken}`}
+                        </button>
+                      ) : (
+                        <span style={{ fontSize: '0.7rem', color: 'rgba(255,255,255,0.3)' }}>Manual review</span>
+                      )}
+                    </td>
                   </tr>
                 ))
               )}
@@ -247,6 +306,71 @@ export const Validation: React.FC = () => {
           </table>
         </div>
       </div>
+
+      {/* Duplicate Tokens Audit Section */}
+      {duplicateValues.length > 0 && (
+        <div className="glass p-6 rounded-lg mb-6" style={{ marginTop: '24px', padding: '20px' }}>
+          <h2 style={{ fontSize: '1.2rem', marginBottom: '8px', color: '#f3f4f6', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <Info size={20} className="text-info" /> Duplicate Values Audit
+          </h2>
+          <p style={{ fontSize: '0.85rem', color: 'rgba(255,255,255,0.5)', marginBottom: '16px' }}>
+            These values are shared across multiple design tokens. Consider consolidating them under semantic aliases.
+          </p>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '16px' }}>
+            {duplicateValues.map((group, idx) => {
+              const isColor = group.value.startsWith('#') || group.value.startsWith('rgb') || group.value.startsWith('hsl');
+              return (
+                <div key={idx} style={{
+                  backgroundColor: 'rgba(255,255,255,0.02)',
+                  border: '1px solid rgba(255,255,255,0.06)',
+                  borderRadius: '8px',
+                  padding: '16px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '12px'
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    {isColor && (
+                      <div style={{
+                        width: '28px',
+                        height: '28px',
+                        borderRadius: '6px',
+                        backgroundColor: group.value,
+                        border: '1px solid rgba(255,255,255,0.1)'
+                      }} />
+                    )}
+                    <div>
+                      <code style={{ fontSize: '0.9rem', color: '#34d399', fontWeight: 'bold' }}>{group.value}</code>
+                      <span style={{ fontSize: '0.7rem', color: 'rgba(255,255,255,0.4)', display: 'block' }}>Duplicate Value</span>
+                    </div>
+                  </div>
+                  <div style={{ borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: '8px' }}>
+                    <span style={{ fontSize: '0.7rem', color: 'rgba(255,255,255,0.4)', textTransform: 'uppercase', fontWeight: 'bold', display: 'block', marginBottom: '6px' }}>
+                      Shared By ({group.tokens.length} Tokens)
+                    </span>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                      {group.tokens.map(tName => (
+                        <span key={tName} style={{
+                          backgroundColor: 'rgba(99,102,241,0.12)',
+                          border: '1px solid rgba(99,102,241,0.2)',
+                          color: '#a5b4fc',
+                          fontFamily: 'monospace',
+                          fontSize: '0.75rem',
+                          padding: '2px 6px',
+                          borderRadius: '4px'
+                        }}>
+                          --{tName}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

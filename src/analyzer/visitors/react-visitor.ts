@@ -22,6 +22,8 @@ export class ReactUsageVisitor implements UsageVisitor {
   async visit(filePath: string, content: string, registry: TokenRegistry): Promise<AnalysisResult> {
     const usages: TokenUsage[] = [];
     const violations: HardcodedViolation[] = [];
+    const tailwindClasses: any[] = [];
+    const componentInstances: any[] = [];
     const varRegex = this.varRegex;
     const self = this;
 
@@ -50,6 +52,46 @@ export class ReactUsageVisitor implements UsageVisitor {
                 currentComponent = path.node.id.name;
               }
             }
+          }
+        },
+
+        // Capture custom React component instances and their props (height, width, etc.)
+        JSXOpeningElement(path: any) {
+          const name = path.node.name?.name;
+          if (name && /^[A-Z]/.test(name)) {
+            const props: Record<string, string> = {};
+            path.node.attributes.forEach((attr: any) => {
+              if (attr.type === 'JSXAttribute') {
+                const attrName = attr.name?.name;
+                let val = 'true';
+                if (attr.value) {
+                  if (attr.value.type === 'StringLiteral') {
+                    val = attr.value.value;
+                  } else if (attr.value.type === 'JSXExpressionContainer') {
+                    const expr = attr.value.expression;
+                    if (expr.type === 'NumericLiteral') {
+                      val = String(expr.value);
+                    } else if (expr.type === 'StringLiteral') {
+                      val = expr.value;
+                    } else if (expr.type === 'Identifier') {
+                      val = `{${expr.name}}`;
+                    } else {
+                      val = '{expression}';
+                    }
+                  }
+                }
+                if (attrName) {
+                  props[attrName] = val;
+                }
+              }
+            });
+
+            componentInstances.push({
+              name,
+              filePath,
+              line: path.node.loc?.start?.line ?? 1,
+              props
+            });
           }
         },
 
@@ -142,7 +184,8 @@ export class ReactUsageVisitor implements UsageVisitor {
               violations,
               currentComponent,
               filePath,
-              attrName
+              attrName,
+              tailwindClasses
             );
           }
         },
@@ -195,7 +238,8 @@ export class ReactUsageVisitor implements UsageVisitor {
               violations,
               currentComponent,
               filePath,
-              attrName
+              attrName,
+              tailwindClasses
             );
           }
         },
@@ -204,7 +248,7 @@ export class ReactUsageVisitor implements UsageVisitor {
       // Resilient to parser failures
     }
 
-    return { usages, violations };
+    return { usages, violations, tailwindClasses, componentInstances };
   }
 
   /**
@@ -218,7 +262,8 @@ export class ReactUsageVisitor implements UsageVisitor {
     violations: HardcodedViolation[],
     currentComponent: string,
     filePath: string,
-    attrName: string
+    attrName: string,
+    tailwindClasses: any[]
   ): void {
     const classes = value.split(/\s+/);
     const prefixRegex = this.tailwindPrefixRegex;
@@ -259,6 +304,20 @@ export class ReactUsageVisitor implements UsageVisitor {
           source: value,
           violationType: 'tailwind'
         });
+        return;
+      }
+
+      // 3. Log standard Tailwind utility classes (like p-4, gap-4, text-sm, bg-red, etc.)
+      if (!cls.includes('[') && !cls.includes('var(') && cls.trim().length > 0) {
+        const tailwindUtilityPattern = /^(p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|gap|bg|text|border|rounded|w-|h-|leading|tracking|font)-/;
+        if (tailwindUtilityPattern.test(cls)) {
+          tailwindClasses.push({
+            className: cls,
+            filePath,
+            line: path.node.loc?.start?.line ?? 1,
+            component: currentComponent
+          });
+        }
       }
     });
   }

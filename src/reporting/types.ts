@@ -52,6 +52,8 @@ export interface ReportPayload {
   duplicateValues: DuplicateValueGroup[];
   allValidationResults: ValidationResult[];
   components: (ComponentUsageReport & { filePath: string })[];
+  tailwindClasses?: { className: string; filePath: string; line: number; component: string }[];
+  componentInstances?: { name: string; filePath: string; line: number; props: Record<string, string> }[];
 }
 
 /**

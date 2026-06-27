@@ -50,6 +50,26 @@ export const ReportProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
 
     fetchReport();
+
+    // Connect to WebSocket Server for Live updates
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = `${protocol}//${window.location.host}`;
+    const ws = new WebSocket(wsUrl);
+
+    ws.onmessage = (event) => {
+      try {
+        const message = JSON.parse(event.data);
+        if (message.type === 'report-update' && message.data) {
+          setReport(message.data);
+        }
+      } catch (err) {
+        console.error('Error parsing live reload message:', err);
+      }
+    };
+
+    return () => {
+      ws.close();
+    };
   }, []);
 
   return (

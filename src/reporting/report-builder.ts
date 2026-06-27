@@ -82,6 +82,9 @@ export class ReportBuilder {
       durationMs,
     };
 
+    const tailwindClasses = usageRegistry.getTailwindClasses();
+    const componentInstances = usageRegistry.getComponentInstances();
+
     return {
       metadata,
       summary,
@@ -92,6 +95,8 @@ export class ReportBuilder {
       duplicateValues,
       allValidationResults: validationResults,
       components,
+      tailwindClasses,
+      componentInstances,
     };
   }
 

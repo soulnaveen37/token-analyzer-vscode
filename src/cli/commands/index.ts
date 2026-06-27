@@ -1,9 +1,11 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, no-console */
 import fs from 'fs/promises';
-import { existsSync, readFileSync, writeFileSync } from 'fs';
+import { existsSync, readFileSync, writeFileSync, statSync } from 'fs';
+import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { spawn, exec } from 'child_process';
+import { WebSocketServer, WebSocket } from 'ws';
+import { exec } from 'child_process';
 import chalk from 'chalk';
 import ora from 'ora';
 import chokidar from 'chokidar';
@@ -288,29 +290,269 @@ export async function cmdReport(projectPath: string, options: any) {
 }
 
 /**
+ * Helper to launch the static HTTP Server for the dashboard visual panel
+ */
+export function launchDashboardServer(targetDir: string, port = 5173): http.Server {
+  let dashboardDistDir = path.resolve(__dirname, '../../../dashboard/dist');
+  if (!existsSync(dashboardDistDir)) {
+    // Try relative to package folders (e.g. flat layout)
+    dashboardDistDir = path.resolve(__dirname, '../../dashboard/dist');
+    if (!existsSync(dashboardDistDir)) {
+      dashboardDistDir = path.resolve(__dirname, '../dashboard/dist');
+    }
+  }
+  const configPath = path.resolve(targetDir, 'token-analyzer.config.json');
+  const cliPath = path.resolve(__dirname, '../../cli/bin.js');
+
+  const server = http.createServer((req, res) => {
+    const url = req.url || '/';
+
+    // CORS Headers
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+    if (req.method === 'OPTIONS') {
+      res.statusCode = 204;
+      res.end();
+      return;
+    }
+
+    // 1. API: /api/config
+    if (url.startsWith('/api/config')) {
+      if (req.method === 'GET') {
+        res.setHeader('Content-Type', 'application/json');
+        if (existsSync(configPath)) {
+          res.end(readFileSync(configPath, 'utf-8'));
+        } else {
+          res.end(JSON.stringify({
+            project: {
+              include: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx', '**/*.css', '**/*.scss', '**/*.json'],
+              exclude: ['dist', 'node_modules', 'coverage', '.next', '.git', 'out', 'build']
+            },
+            rules: {
+              'unused-token': { enabled: true, severity: 'warning' },
+              'duplicate-token': { enabled: true, severity: 'info' },
+              'hardcoded-color': { enabled: true, severity: 'error', ignoreCssVariables: true },
+              'hardcoded-spacing': { enabled: true, severity: 'warning' },
+              'hardcoded-radius': { enabled: true, severity: 'warning' },
+              'hardcoded-typography': { enabled: true, severity: 'warning' }
+            },
+            report: {
+              formats: ['json', 'html', 'md', 'csv'],
+              output: './reports'
+            },
+            tokenPrefixes: ['bg', 'text', 'border', 'p', 'm', 'rounded']
+          }));
+        }
+        return;
+      }
+      if (req.method === 'POST') {
+        let body = '';
+        req.on('data', chunk => body += chunk);
+        req.on('end', () => {
+          try {
+            writeFileSync(configPath, body, 'utf-8');
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ success: true }));
+          } catch (err: any) {
+            res.statusCode = 500;
+            res.end(JSON.stringify({ error: err.message }));
+          }
+        });
+        return;
+      }
+    }
+
+    // 2. API: /api/report
+    if (url.startsWith('/api/report')) {
+      exec(`node "${cliPath}" report "${targetDir}" --silent`, () => {
+        let outputDir = './reports';
+        if (existsSync(configPath)) {
+          try {
+            const configData = JSON.parse(readFileSync(configPath, 'utf-8'));
+            outputDir = configData.report?.output || configData.outputDir || './reports';
+          } catch {}
+        }
+        const reportPath = path.resolve(targetDir, outputDir, 'report.json');
+        res.setHeader('Content-Type', 'application/json');
+        if (existsSync(reportPath)) {
+          res.end(readFileSync(reportPath, 'utf-8'));
+        } else {
+          const rootReport = path.resolve(targetDir, 'report.json');
+          if (existsSync(rootReport)) {
+            res.end(readFileSync(rootReport, 'utf-8'));
+          } else {
+            res.statusCode = 404;
+            res.end(JSON.stringify({ error: 'report.json not found.' }));
+          }
+        }
+      });
+      return;
+    }
+
+    // 3. API: POST /api/refactor (Click-to-Fix Auto-Refactoring)
+    if (url.startsWith('/api/refactor') && req.method === 'POST') {
+      let body = '';
+      req.on('data', chunk => body += chunk);
+      req.on('end', async () => {
+        try {
+          const payload = JSON.parse(body);
+          const { filePath, line, oldValue, replacementToken } = payload;
+          const absolutePath = path.isAbsolute(filePath) ? filePath : path.resolve(targetDir, filePath);
+          
+          if (!existsSync(absolutePath)) {
+            res.statusCode = 404;
+            res.end(JSON.stringify({ error: `File not found: ${filePath}` }));
+            return;
+          }
+
+          const fileContent = readFileSync(absolutePath, 'utf-8');
+          const lines = fileContent.split('\n');
+          const lineIdx = line - 1;
+
+          if (lineIdx >= 0 && lineIdx < lines.length) {
+            let targetLine = lines[lineIdx];
+            
+            // Refactor Tailwind arbitrary values if inside TSX/JSX
+            if (absolutePath.endsWith('.tsx') || absolutePath.endsWith('.jsx') || absolutePath.endsWith('.html')) {
+              const arbitraryPattern = new RegExp(`(?:bg|text|border|p|m|gap|rounded)-\\[\\s*${oldValue.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\]`, 'g');
+              if (arbitraryPattern.test(targetLine)) {
+                targetLine = targetLine.replace(arbitraryPattern, (match) => {
+                  let classPrefix = 'bg';
+                  if (match.startsWith('text-')) classPrefix = 'text';
+                  else if (match.startsWith('border-')) classPrefix = 'border';
+                  else if (match.startsWith('rounded-')) classPrefix = 'rounded';
+                  else if (match.startsWith('p-')) classPrefix = 'p';
+                  else if (match.startsWith('m-')) classPrefix = 'm';
+                  else if (match.startsWith('gap-')) classPrefix = 'gap';
+                  return `${classPrefix}-${replacementToken}`;
+                });
+              } else {
+                targetLine = targetLine.replace(oldValue, `var(--${replacementToken})`);
+              }
+            } else {
+              // Standard CSS replacement
+              targetLine = targetLine.replace(oldValue, `var(--${replacementToken})`);
+            }
+            
+            lines[lineIdx] = targetLine;
+            writeFileSync(absolutePath, lines.join('\n'), 'utf-8');
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ success: true }));
+          } else {
+            res.statusCode = 400;
+            res.end(JSON.stringify({ error: `Line number out of bounds: ${line}` }));
+          }
+        } catch (err: any) {
+          res.statusCode = 500;
+          res.end(JSON.stringify({ error: err.message }));
+        }
+      });
+      return;
+    }
+
+    // 4. Serve Static Assets
+    let filePath = path.join(dashboardDistDir, url === '/' ? 'index.html' : url);
+    let isFile = false;
+    try {
+      isFile = existsSync(filePath) && statSync(filePath).isFile();
+    } catch {}
+
+    if (!isFile) {
+      filePath = path.join(dashboardDistDir, 'index.html');
+    }
+
+    if (!existsSync(filePath)) {
+      res.statusCode = 404;
+      res.end('Static dashboard assets not compiled. Re-run local build.');
+      return;
+    }
+
+    const ext = path.extname(filePath).toLowerCase();
+    const mimeTypes: Record<string, string> = {
+      '.html': 'text/html',
+      '.js': 'application/javascript',
+      '.css': 'text/css',
+      '.json': 'application/json',
+      '.png': 'image/png',
+      '.jpg': 'image/jpg',
+      '.gif': 'image/gif',
+      '.svg': 'image/svg+xml',
+      '.ico': 'image/x-icon',
+    };
+
+    res.setHeader('Content-Type', mimeTypes[ext] || 'application/octet-stream');
+    try {
+      res.end(readFileSync(filePath));
+    } catch {
+      res.statusCode = 500;
+      res.end('File read error');
+    }
+  });
+
+  // Setup WebSocket Server for Hot-Reloading
+  const wss = new WebSocketServer({ noServer: true });
+  const activeConnections = new Set<WebSocket>();
+
+  wss.on('connection', (ws) => {
+    activeConnections.add(ws);
+    ws.on('close', () => activeConnections.delete(ws));
+  });
+
+  server.on('upgrade', (request, socket, head) => {
+    wss.handleUpgrade(request, socket, head, (ws) => {
+      wss.emit('connection', ws, request);
+    });
+  });
+
+  // Chokidar file watcher to notify client in real-time
+  const watcher = chokidar.watch(targetDir, {
+    ignored: ['**/node_modules/**', '**/dist/**', '**/.git/**', '**/reports/**', '**/token-analyzer.config.json'],
+    persistent: true,
+    ignoreInitial: true
+  });
+
+  watcher.on('change', () => {
+    exec(`node "${cliPath}" report "${targetDir}" --silent`, () => {
+      let outputDir = './reports';
+      if (existsSync(configPath)) {
+        try {
+          const configData = JSON.parse(readFileSync(configPath, 'utf-8'));
+          outputDir = configData.report?.output || configData.outputDir || './reports';
+        } catch {}
+      }
+      const reportPath = path.resolve(targetDir, outputDir, 'report.json');
+      if (existsSync(reportPath)) {
+        try {
+          const reportData = JSON.parse(readFileSync(reportPath, 'utf-8'));
+          for (const client of activeConnections) {
+            if (client.readyState === WebSocket.OPEN) {
+              client.send(JSON.stringify({ type: 'report-update', data: reportData }));
+            }
+          }
+        } catch {}
+      }
+    });
+  });
+
+  server.listen(port, () => {
+    const startCmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start' : 'xdg-open';
+    exec(`${startCmd} http://localhost:${port}`);
+  });
+
+  return server;
+}
+
+/**
  * dashboard command
  */
 export async function cmdDashboard() {
   const spinner = ora('Starting local visual dashboard dev server...').start();
   try {
-    const dbDir = path.resolve(__dirname, '../../../dashboard');
-    spinner.succeed('Launching Vite dev server...');
-    
-    // Spawn NPM dev process
-    const child = spawn('npm', ['run', 'dev'], {
-      cwd: dbDir,
-      stdio: 'inherit',
-      shell: true,
-      env: {
-        ...process.env,
-        TOKEN_ANALYZER_TARGET_DIR: process.cwd(),
-      },
-    });
-
-    child.on('error', (err) => {
-      logger.error('Failed to start dashboard', err);
-      process.exit(2);
-    });
+    const targetDir = process.cwd();
+    launchDashboardServer(targetDir);
+    spinner.succeed('Launching Vite dev server on http://localhost:5173...');
   } catch (err: unknown) {
     spinner.fail('Dashboard launch failed.');
     logger.error('Fatal CLI Error', err as Error);
@@ -398,23 +640,8 @@ export async function cmdAnalyze(projectPath: string, options: any) {
         console.log(chalk.cyan('Launching dashboard visual panel...'));
       }
       
-      // Auto open browser helper
-      const startCmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start' : 'xdg-open';
-      setTimeout(() => {
-        exec(`${startCmd} http://localhost:5173`);
-      }, 3000);
+      launchDashboardServer(targetDir);
 
-      // Start server in background
-      const dbDir = path.resolve(__dirname, '../../../dashboard');
-      spawn('npm', ['run', 'dev'], {
-        cwd: dbDir,
-        stdio: 'inherit',
-        shell: true,
-        env: {
-          ...process.env,
-          TOKEN_ANALYZER_TARGET_DIR: targetDir,
-        },
-      });
       // Keep open
       await new Promise(() => {});
     }

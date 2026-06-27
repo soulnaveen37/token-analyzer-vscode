@@ -25,6 +25,8 @@ export interface HardcodedViolation {
 export interface AnalysisResult {
   usages: TokenUsage[];
   violations: HardcodedViolation[];
+  tailwindClasses?: { className: string; filePath: string; line: number; component: string }[];
+  componentInstances?: { name: string; filePath: string; line: number; props: Record<string, string> }[];
 }
 
 export interface TokenUsageReport {

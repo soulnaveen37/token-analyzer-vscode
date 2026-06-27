@@ -75,6 +75,13 @@ export const Components: React.FC = () => {
 
   const selectedReport = selectedComp ? componentReports.get(selectedComp) : null;
 
+  // Filter instances of the selected component
+  const componentInstances = useMemo(() => {
+    const list: any[] = (report as any)?.componentInstances || [];
+    if (!selectedReport) return [];
+    return list.filter((inst) => inst.name === selectedReport.name);
+  }, [selectedReport, report]);
+
   return (
     <div className="components-page">
       <div className="page-header">
@@ -183,6 +190,52 @@ export const Components: React.FC = () => {
                       <span key={tk} className={`badge badge-${tokenObj?.category || 'primary'} text-xs font-mono`}>
                         --{tk}
                       </span>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Component Instances Props Audit */}
+              <h3>Props Configuration Audit ({componentInstances.length} instances)</h3>
+              <div className="usages-stack" style={{ marginBottom: '24px' }}>
+                {componentInstances.length === 0 ? (
+                  <p className="text-muted text-sm">No JSX instances logged in React files.</p>
+                ) : (
+                  componentInstances.map((inst, idx) => {
+                    const propKeys = Object.keys(inst.props);
+                    return (
+                      <div key={idx} className="usage-item glass-nested mb-3" style={{ padding: '12px' }}>
+                        <div className="usage-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span style={{ fontSize: '0.8rem', color: '#818cf8', fontWeight: 'bold' }}>
+                            &lt;{inst.name} /&gt;
+                          </span>
+                          <span style={{ fontSize: '0.7rem', opacity: 0.6 }}>
+                            {inst.filePath.split(/[\\/]/).pop()}:{inst.line}
+                          </span>
+                        </div>
+                        <div className="props-list" style={{ marginTop: '8px', display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                          {propKeys.length === 0 ? (
+                            <span style={{ fontSize: '0.7rem', color: 'rgba(255,255,255,0.4)', fontStyle: 'italic' }}>No props passed</span>
+                          ) : (
+                            propKeys.map((key) => (
+                              <span key={key} style={{ 
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                backgroundColor: 'rgba(255,255,255,0.05)',
+                                border: '1px solid rgba(255,255,255,0.08)',
+                                borderRadius: '4px',
+                                padding: '2px 6px',
+                                fontSize: '0.7rem',
+                                fontFamily: 'monospace'
+                              }}>
+                                <span style={{ color: '#a5b4fc' }}>{key}</span>
+                                <span style={{ color: 'rgba(255,255,255,0.4)', margin: '0 4px' }}>=</span>
+                                <span style={{ color: '#34d399' }}>"{inst.props[key]}"</span>
+                              </span>
+                            ))
+                          )}
+                        </div>
+                      </div>
                     );
                   })
                 )}

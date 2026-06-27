@@ -1,0 +1,12 @@
+# Override .gitignore so npm does not ignore the nested dashboard/dist folder
+# npm will now strictly publish only the directories specified in the "files" array of package.json.
+node_modules/
+src/
+tests/
+dashboard/src/
+dashboard/public/
+temp-*/
+reports/
+report.json
+.token-analyzer/
+*.log

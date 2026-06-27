@@ -87,6 +87,29 @@ export const Files: React.FC = () => {
 
   const selectedReport = selectedFile ? fileReports.get(selectedFile) : null;
 
+  // Calculate unique tokens used inside the selected file, along with line numbers & occurrences
+  const uniqueTokensInFile = useMemo(() => {
+    if (!selectedReport) return [];
+    const tokenMap = new Map<string, { name: string; category: string; lines: number[]; count: number }>();
+    
+    selectedReport.rawUsages.forEach((u) => {
+      const entry = tokenMap.get(u.tokenName) || {
+        name: u.tokenName,
+        category: tokens.find(t => t.name === u.tokenName)?.category || 'spacing',
+        lines: [],
+        count: 0
+      };
+      // Keep line numbers unique
+      if (!entry.lines.includes(u.line)) {
+        entry.lines.push(u.line);
+      }
+      entry.count += 1;
+      tokenMap.set(u.tokenName, entry);
+    });
+    
+    return Array.from(tokenMap.values()).sort((a, b) => b.count - a.count);
+  }, [selectedReport, tokens]);
+
   return (
     <div className="files-page">
       <div className="page-header">
@@ -185,7 +208,7 @@ export const Files: React.FC = () => {
 
               {/* Scanned Components list */}
               <h3>Discovered Components</h3>
-              <div className="tokens-stack flex-wrap gap-2">
+              <div className="tokens-stack flex-wrap gap-2" style={{ marginBottom: '16px' }}>
                 {selectedReport.components.size === 0 ? (
                   <p className="text-muted text-sm">No React components identified in this file</p>
                 ) : (
@@ -194,6 +217,43 @@ export const Files: React.FC = () => {
                       &lt;{comp} /&gt;
                     </span>
                   ))
+                )}
+              </div>
+
+              {/* Unique Tokens Used list */}
+              <h3>Tokens Used Here</h3>
+              <div className="usages-stack" style={{ marginBottom: '16px' }}>
+                {uniqueTokensInFile.length === 0 ? (
+                  <p className="text-muted text-sm">No design tokens referenced in this file</p>
+                ) : (
+                  <div className="table-wrapper" style={{ border: '1px solid rgba(255,255,255,0.06)', borderRadius: '6px', overflow: 'hidden' }}>
+                    <table className="data-table" style={{ fontSize: '0.75rem', width: '100%' }}>
+                      <thead>
+                        <tr>
+                          <th>Token Variable</th>
+                          <th>Category</th>
+                          <th style={{ textAlign: 'center' }}>Count</th>
+                          <th>Line Numbers</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {uniqueTokensInFile.map((item) => (
+                          <tr key={item.name} style={{ background: 'transparent' }}>
+                            <td className="bold-cell font-mono" style={{ color: '#818cf8' }}>--{item.name}</td>
+                            <td>
+                              <span className={`badge badge-${item.category}`} style={{ fontSize: '0.65rem', padding: '2px 6px' }}>
+                                {item.category}
+                              </span>
+                            </td>
+                            <td style={{ textAlign: 'center', fontWeight: 'bold' }}>{item.count}</td>
+                            <td style={{ opacity: 0.8, fontFamily: 'monospace' }}>
+                              {item.lines.join(', ')}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 )}
               </div>
 

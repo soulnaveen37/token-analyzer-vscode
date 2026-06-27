@@ -10,6 +10,7 @@ export const Tokens: React.FC = () => {
   const [typeFilter, setTypeFilter] = useState('all'); // 'all' | 'primary' | 'alias'
   const [selectedToken, setSelectedToken] = useState<ReportToken | null>(null);
   const [copiedTokenName, setCopiedTokenName] = useState<string | null>(null);
+  const [showVisualTree, setShowVisualTree] = useState(false);
 
   const tokens = report?.tokens || [];
   const usages = report?.usages || [];
@@ -17,6 +18,46 @@ export const Tokens: React.FC = () => {
   // Helper to determine if a token is a primary (base) or alias (semantic) token
   const isPrimaryToken = (value: string): boolean => {
     return !value.includes('var(');
+  };
+
+  // Helper to resolve the token inheritance chain recursively
+  const getInheritanceChain = (tokenName: string): string[] => {
+    const chain: string[] = [tokenName];
+    let current = tokens.find((t) => t.name === tokenName);
+    while (current && /var\(\s*--/.test(current.value)) {
+      const match = /var\(\s*--([a-zA-Z0-9_-]+)\s*[,)]/.exec(current.value);
+      if (match) {
+        const nextTokenName = match[1];
+        if (chain.includes(nextTokenName)) {
+          break; // Avoid infinite loops on circular references
+        }
+        chain.push(nextTokenName);
+        current = tokens.find((t) => t.name === nextTokenName);
+      } else {
+        break;
+      }
+    }
+    return chain;
+  };
+
+  // Helper to get child tokens that inherit/reference this token recursively
+  const getChildTokens = (tokenName: string): string[] => {
+    const children: string[] = [];
+    const queue = [tokenName];
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      tokens.forEach((t) => {
+        // Matches var(--name) with spaces or fallback default values
+        const varRegex = new RegExp(`var\\(\\s*--${current}\\s*[,)]`);
+        if (varRegex.test(t.value)) {
+          if (!children.includes(t.name)) {
+            children.push(t.name);
+            queue.push(t.name);
+          }
+        }
+      });
+    }
+    return children;
   };
 
   // Categories list with counts
@@ -65,6 +106,34 @@ export const Tokens: React.FC = () => {
     if (!selectedToken) return [];
     return usages.filter((u) => u.tokenName === selectedToken.name);
   }, [selectedToken, usages]);
+
+  // Group usages by filePath
+  const groupedUsages = useMemo(() => {
+    const groups = new Map<string, { filePath: string; occurrences: number; list: typeof selectedTokenUsages }>();
+    selectedTokenUsages.forEach((u) => {
+      const entry = groups.get(u.filePath) || { filePath: u.filePath, occurrences: 0, list: [] };
+      entry.occurrences += 1;
+      entry.list.push(u);
+      groups.set(u.filePath, entry);
+    });
+    return Array.from(groups.values()).sort((a, b) => b.occurrences - a.occurrences);
+  }, [selectedTokenUsages]);
+
+  // Compute selected token inheritance chain
+  const selectedTokenChain = useMemo(() => {
+    if (!selectedToken) return [];
+    return getInheritanceChain(selectedToken.name);
+  }, [selectedToken, tokens]);
+
+  // Compute child tokens that inherit from selected token
+  const selectedTokenChildren = useMemo(() => {
+    if (!selectedToken) return [];
+    return getChildTokens(selectedToken.name);
+  }, [selectedToken, tokens]);
+
+  // Track expanded files in Column 3 tree view
+  const [expandedTreeFiles, setExpandedTreeFiles] = useState<Record<string, boolean>>({});
+  const [expandedChildTokens, setExpandedChildTokens] = useState<Record<string, boolean>>({});
 
   const handleCopy = (tokenName: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -239,7 +308,59 @@ export const Tokens: React.FC = () => {
         <div className="details-panel glass">
           {selectedToken ? (
             <div className="details-content">
-              <h3>Token Details</h3>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+                <h3 style={{ margin: 0 }}>Token Details</h3>
+                <button
+                  onClick={() => setShowVisualTree(true)}
+                  style={{
+                    backgroundColor: 'rgba(99, 102, 241, 0.15)',
+                    border: '1px solid rgba(99, 102, 241, 0.3)',
+                    color: '#a5b4fc',
+                    padding: '6px 12px',
+                    borderRadius: '4px',
+                    fontSize: '0.75rem',
+                    cursor: 'pointer',
+                    fontWeight: 'bold'
+                  }}
+                >
+                  Fullscreen Visual Tree
+                </button>
+              </div>
+
+              {/* Visual Inheritance Chain Trace Line */}
+              {selectedTokenChain.length > 1 && (
+                <div className="inheritance-trace-container mb-4" style={{ backgroundColor: 'rgba(255,255,255,0.03)', border: '1px dashed rgba(255,255,255,0.1)', borderRadius: '6px', padding: '12px' }}>
+                  <span className="lbl text-[10px] text-muted uppercase tracking-wider block mb-2 font-semibold">Inheritance Chain:</span>
+                  <div className="trace-flow-line" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', fontSize: '0.75rem' }}>
+                    {selectedTokenChain.map((name, idx) => {
+                      const tok = tokens.find(t => t.name === name);
+                      const isLast = idx === selectedTokenChain.length - 1;
+                      return (
+                        <React.Fragment key={name}>
+                          <span 
+                            onClick={() => tok && setSelectedToken(tok)}
+                            style={{ 
+                              cursor: tok ? 'pointer' : 'default',
+                              fontWeight: name === selectedToken.name ? 'bold' : 'normal',
+                              color: name === selectedToken.name ? '#818cf8' : '#cbd5e1',
+                              textDecoration: tok && name !== selectedToken.name ? 'underline' : 'none',
+                              padding: '2px 6px',
+                              backgroundColor: name === selectedToken.name ? 'rgba(99,102,241,0.15)' : 'rgba(255,255,255,0.05)',
+                              borderRadius: '3px',
+                              fontFamily: 'monospace'
+                            }}
+                            title={tok ? `Value: ${tok.value}. Click to select.` : ''}
+                          >
+                            --{name}
+                          </span>
+                          {!isLast && <span style={{ color: 'rgba(255,255,255,0.3)' }}>➔</span>}
+                        </React.Fragment>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <div className="details-card">
                 <div className="details-row">
                   <span className="lbl">CSS Variable:</span>
@@ -289,6 +410,47 @@ export const Tokens: React.FC = () => {
                   </div>
                 )}
                 <div className="details-row">
+                  <span className="lbl">Total Occurrences:</span>
+                  <span className="val bold text-success">{selectedTokenUsages.length} times</span>
+                </div>
+                <div className="details-row">
+                  <span className="lbl">Unique Files:</span>
+                  <span className="val bold text-indigo">{groupedUsages.length} files</span>
+                </div>
+                <div className="details-row">
+                  <span className="lbl">Downstream Mappings:</span>
+                  <span className="val bold text-info">{selectedTokenChildren.length} child tokens</span>
+                </div>
+                {selectedTokenChildren.length > 0 && (
+                  <div className="details-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: '8px' }}>
+                    <span className="lbl" style={{ marginBottom: '4px' }}>Child Tokens List:</span>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                      {selectedTokenChildren.map(child => {
+                        const tok = tokens.find(t => t.name === child);
+                        return (
+                          <span 
+                            key={child}
+                            onClick={() => tok && setSelectedToken(tok)}
+                            style={{
+                              cursor: tok ? 'pointer' : 'default',
+                              backgroundColor: 'rgba(52, 211, 153, 0.1)',
+                              border: '1px solid rgba(52, 211, 153, 0.2)',
+                              color: '#34d399',
+                              fontFamily: 'monospace',
+                              fontSize: '0.7rem',
+                              padding: '2px 6px',
+                              borderRadius: '4px'
+                            }}
+                            title={`Click to view ${child}`}
+                          >
+                            --{child}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+                <div className="details-row">
                   <span className="lbl">Source File:</span>
                   <span className="val file-link text-wrap">
                     <FileText size={14} />
@@ -299,23 +461,34 @@ export const Tokens: React.FC = () => {
 
               <h3>Component Usages ({selectedTokenUsages.length})</h3>
               <div className="usages-stack">
-                {selectedTokenUsages.length === 0 ? (
+                {groupedUsages.length === 0 ? (
                   <div className="empty-state-panel text-muted">
                     <AlertCircle size={20} />
                     <span>No usages discovered in React codebase</span>
                   </div>
                 ) : (
-                  selectedTokenUsages.map((usage, idx) => (
-                    <div key={idx} className="usage-item glass-nested">
-                      <div className="usage-header">
-                        <span className="comp-name">&lt;{usage.component} /&gt;</span>
-                        <span className="usage-badge">{usage.usageType}</span>
+                  groupedUsages.map((group, groupIdx) => (
+                    <div key={groupIdx} className="usage-item glass-nested mb-3" style={{ padding: '12px' }}>
+                      <div className="usage-header" style={{ borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: '6px', marginBottom: '8px' }}>
+                        <span className="comp-name" style={{ fontSize: '0.8rem', color: '#818cf8', wordBreak: 'break-all' }} title={group.filePath}>
+                          {group.filePath}
+                        </span>
+                        <span className="usage-badge" style={{ backgroundColor: 'rgba(99,102,241,0.15)', color: '#a5b4fc' }}>
+                          {group.occurrences} {group.occurrences === 1 ? 'usage' : 'usages'}
+                        </span>
                       </div>
-                      <div className="usage-loc">
-                        {usage.filePath.split(/[\\/]/).pop()}:{usage.line}
-                      </div>
-                      <div className="usage-source">
-                        <code>{usage.source}</code>
+                      <div className="grouped-usages-list" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                        {group.list.map((usage, idx) => (
+                          <div key={idx} className="nested-usage-item" style={{ borderLeft: '2px solid rgba(99,102,241,0.4)', paddingLeft: '8px' }}>
+                            <div className="usage-header" style={{ fontSize: '0.75rem', color: '#d1d5db', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                              <span>Line {usage.line}:{usage.column} ({usage.component})</span>
+                              <span style={{ fontSize: '0.65rem', textTransform: 'uppercase', opacity: 0.6 }}>{usage.usageType}</span>
+                            </div>
+                            <div className="usage-source" style={{ marginTop: '4px' }}>
+                              <code style={{ fontSize: '0.7rem', display: 'block', overflowX: 'auto', whiteSpace: 'pre', padding: '4px', backgroundColor: 'rgba(0,0,0,0.2)', borderRadius: '3px' }}>{usage.source}</code>
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     </div>
                   ))
@@ -330,6 +503,416 @@ export const Tokens: React.FC = () => {
           )}
         </div>
       </div>
+
+      {showVisualTree && selectedToken && (
+        <div className="fullscreen-modal-overlay" style={{
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          width: '100vw',
+          height: '100vh',
+          backgroundColor: 'rgba(10, 10, 15, 0.96)',
+          zIndex: 9999,
+          display: 'flex',
+          flexDirection: 'column',
+          padding: '24px',
+          boxSizing: 'border-box',
+          overflow: 'hidden',
+          fontFamily: 'sans-serif'
+        }}>
+          {/* Header */}
+          <div className="modal-header" style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            borderBottom: '1px solid rgba(255,255,255,0.1)',
+            paddingBottom: '16px',
+            marginBottom: '24px'
+          }}>
+            <div>
+              <h2 style={{ margin: 0, color: '#f3f4f6', fontSize: '1.5rem' }}>Token Dependency & Usage Tree</h2>
+              <p style={{ margin: '4px 0 0 0', color: 'rgba(255,255,255,0.5)', fontSize: '0.9rem' }}>
+                Visualizing token inheritance hierarchy and active component implementations in horizontal space
+              </p>
+            </div>
+            <button 
+              onClick={() => setShowVisualTree(false)}
+              style={{
+                backgroundColor: 'rgba(255,255,255,0.08)',
+                border: '1px solid rgba(255,255,255,0.15)',
+                color: '#f3f4f6',
+                padding: '8px 16px',
+                borderRadius: '6px',
+                cursor: 'pointer',
+                fontWeight: 'bold',
+                transition: 'all 0.2s'
+              }}
+            >
+              Close Fullscreen
+            </button>
+          </div>
+
+          {/* Tree Layout */}
+          <div className="tree-scroll-container" style={{
+            flex: 1,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            overflow: 'auto',
+            padding: '40px'
+          }}>
+            <div className="horizontal-tree" style={{
+              display: 'flex',
+              alignItems: 'stretch',
+              gap: '48px',
+              minWidth: 'max-content'
+            }}>
+              {/* Column 1: Root Value */}
+              <div className="tree-column" style={{
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'center',
+                alignItems: 'center'
+              }}>
+                <div style={{
+                  textTransform: 'uppercase',
+                  fontSize: '0.7rem',
+                  color: 'rgba(255,255,255,0.4)',
+                  fontWeight: 'bold',
+                  letterSpacing: '1px',
+                  marginBottom: '8px'
+                }}>
+                  Base Root Value
+                </div>
+                <div className="tree-node root-node" style={{
+                  backgroundColor: 'rgba(255,255,255,0.03)',
+                  border: '1px solid rgba(255,255,255,0.1)',
+                  borderRadius: '8px',
+                  padding: '16px 24px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '12px',
+                  boxShadow: '0 4px 12px rgba(0,0,0,0.3)'
+                }}>
+                  {selectedToken.category === 'color' && (
+                    <div style={{
+                      width: '24px',
+                      height: '24px',
+                      borderRadius: '50%',
+                      backgroundColor: tokens.find(t => t.name === selectedTokenChain[selectedTokenChain.length - 1])?.value || selectedToken.value,
+                      border: '1px solid rgba(255,255,255,0.2)'
+                    }} />
+                  )}
+                  <code style={{ fontSize: '1rem', color: '#34d399', fontWeight: 'bold' }}>
+                    {tokens.find(t => t.name === selectedTokenChain[selectedTokenChain.length - 1])?.value || selectedToken.value}
+                  </code>
+                </div>
+              </div>
+
+              {/* Arrow Connector */}
+              <div style={{ display: 'flex', alignItems: 'center', color: 'rgba(255,255,255,0.3)', fontSize: '1.5rem' }}>➔</div>
+
+              {/* Column 2: Token Inheritance Chain (Upstream & Downstream) */}
+              <div className="tree-column" style={{
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'center',
+                gap: '24px',
+                width: '400px'
+              }}>
+                {/* Section A: Upstream Parent Chain */}
+                <div style={{
+                  backgroundColor: 'rgba(255,255,255,0.02)',
+                  border: '1px solid rgba(255,255,255,0.08)',
+                  borderRadius: '8px',
+                  padding: '16px'
+                }}>
+                  <div style={{
+                    textTransform: 'uppercase',
+                    fontSize: '0.7rem',
+                    color: 'rgba(255,255,255,0.4)',
+                    fontWeight: 'bold',
+                    letterSpacing: '1px',
+                    marginBottom: '12px'
+                  }}>
+                    Inheritance Chain (Resolves To)
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    {selectedTokenChain.slice().reverse().map((name, idx) => {
+                      const tok = tokens.find(t => t.name === name);
+                      const isActive = name === selectedToken.name;
+                      return (
+                        <div 
+                          key={name}
+                          onClick={() => tok && setSelectedToken(tok)}
+                          style={{
+                            backgroundColor: isActive ? 'rgba(99,102,241,0.15)' : 'rgba(255,255,255,0.03)',
+                            border: isActive ? '2px solid #818cf8' : '1px solid rgba(255,255,255,0.1)',
+                            borderRadius: '6px',
+                            padding: '8px 12px',
+                            cursor: tok ? 'pointer' : 'default',
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            transition: 'all 0.2s'
+                          }}
+                        >
+                          <code style={{ fontSize: '0.8rem', color: isActive ? '#a5b4fc' : '#cbd5e1', fontWeight: isActive ? 'bold' : 'normal' }}>
+                            --{name}
+                          </code>
+                          {idx < selectedTokenChain.length - 1 && (
+                            <span style={{ fontSize: '0.7rem', color: 'rgba(255,255,255,0.3)' }}>➔ Parent</span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Section B: Downstream Children List */}
+                <div style={{
+                  backgroundColor: 'rgba(255,255,255,0.02)',
+                  border: '1px solid rgba(255,255,255,0.08)',
+                  borderRadius: '8px',
+                  padding: '16px'
+                }}>
+                  <div style={{
+                    textTransform: 'uppercase',
+                    fontSize: '0.7rem',
+                    color: 'rgba(255,255,255,0.4)',
+                    fontWeight: 'bold',
+                    letterSpacing: '1px',
+                    marginBottom: '12px'
+                  }}>
+                    Child Aliases Inheriting This ({selectedTokenChildren.length})
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '180px', overflowY: 'auto' }}>
+                    {selectedTokenChildren.length === 0 ? (
+                      <span style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.3)', fontStyle: 'italic' }}>
+                        No other tokens inherit from this token
+                      </span>
+                    ) : (
+                      selectedTokenChildren.map((name) => {
+                        const tok = tokens.find(t => t.name === name);
+                        return (
+                          <div 
+                            key={name}
+                            onClick={() => tok && setSelectedToken(tok)}
+                            style={{
+                              backgroundColor: 'rgba(255,255,255,0.03)',
+                              border: '1px solid rgba(255,255,255,0.1)',
+                              borderRadius: '6px',
+                              padding: '8px 12px',
+                              cursor: 'pointer',
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              transition: 'all 0.2s'
+                            }}
+                          >
+                            <code style={{ fontSize: '0.8rem', color: '#cbd5e1' }}>
+                              --{name}
+                            </code>
+                            <span style={{ fontSize: '0.7rem', color: '#34d399' }}>➔ Child</span>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Arrow Connector */}
+              <div style={{ display: 'flex', alignItems: 'center', color: 'rgba(255,255,255,0.3)', fontSize: '1.5rem' }}>➔</div>
+
+              {/* Column 3: Usages Flow Tree */}
+              <div className="tree-column" style={{
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'center',
+                alignItems: 'stretch',
+                width: '420px'
+              }}>
+                <div style={{
+                  textTransform: 'uppercase',
+                  fontSize: '0.7rem',
+                  color: 'rgba(255,255,255,0.4)',
+                  fontWeight: 'bold',
+                  letterSpacing: '1px',
+                  marginBottom: '16px',
+                  textAlign: 'center'
+                }}>
+                  Usages File Flow Tree (Active Children Impact)
+                </div>
+                <div style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '16px',
+                  maxHeight: '440px',
+                  overflowY: 'auto',
+                  paddingRight: '8px'
+                }}>
+                  {[selectedToken.name, ...selectedTokenChildren].map((tokenName) => {
+                    const tokenUsages = usages.filter((u) => u.tokenName === tokenName);
+                    const isTokenActive = tokenName === selectedToken.name;
+                    const isTokenExpanded = !!expandedChildTokens[tokenName];
+
+                    // Group this specific token's usages by file
+                    const fileGroupsMap = new Map<string, { filePath: string; occurrences: number; list: typeof tokenUsages }>();
+                    tokenUsages.forEach((u) => {
+                      const entry = fileGroupsMap.get(u.filePath) || { filePath: u.filePath, occurrences: 0, list: [] };
+                      entry.occurrences += 1;
+                      entry.list.push(u);
+                      fileGroupsMap.set(u.filePath, entry);
+                    });
+                    const tokenFileGroups = Array.from(fileGroupsMap.values());
+
+                    return (
+                      <div key={tokenName} style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '8px',
+                        backgroundColor: 'rgba(255,255,255,0.01)',
+                        border: '1px solid rgba(255,255,255,0.05)',
+                        borderRadius: '8px',
+                        padding: '12px'
+                      }}>
+                        {/* Token Node */}
+                        <div 
+                          onClick={() => setExpandedChildTokens(prev => ({ ...prev, [tokenName]: !prev[tokenName] }))}
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            cursor: 'pointer',
+                            padding: '4px 0'
+                          }}
+                        >
+                          <code style={{ 
+                            fontSize: '0.8rem', 
+                            color: isTokenActive ? '#818cf8' : '#34d399', 
+                            fontWeight: 'bold' 
+                          }}>
+                            --{tokenName} {isTokenActive && '(Selected)'}
+                          </code>
+                          <span style={{ 
+                            fontSize: '0.7rem', 
+                            backgroundColor: 'rgba(255,255,255,0.05)', 
+                            color: 'rgba(255,255,255,0.6)', 
+                            padding: '2px 6px', 
+                            borderRadius: '4px' 
+                          }}>
+                            {tokenUsages.length} usages {isTokenExpanded ? '▼' : '►'}
+                          </span>
+                        </div>
+
+                        {/* Files Branch */}
+                        {isTokenExpanded && (
+                          <div style={{
+                            marginLeft: '12px',
+                            paddingLeft: '12px',
+                            borderLeft: '1px dashed rgba(255,255,255,0.15)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '8px',
+                            marginTop: '4px'
+                          }}>
+                            {tokenFileGroups.length === 0 ? (
+                              <div style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.3)', padding: '4px 0' }}>
+                                Not used directly in files
+                              </div>
+                            ) : (
+                              tokenFileGroups.map((group, gIdx) => {
+                                const isLastFile = gIdx === tokenFileGroups.length - 1;
+                                const fileKey = `${tokenName}-${group.filePath}`;
+                                const isFileExpanded = !!expandedTreeFiles[fileKey];
+                                return (
+                                  <div key={group.filePath} style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                    {/* File Node with connecting branch prefix */}
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                      <span style={{ color: 'rgba(255,255,255,0.25)', fontFamily: 'monospace', fontSize: '0.80rem', userSelect: 'none' }}>
+                                        {isLastFile ? '└─' : '├─'}
+                                      </span>
+                                      <div 
+                                        onClick={() => setExpandedTreeFiles(prev => ({ ...prev, [fileKey]: !prev[fileKey] }))}
+                                        style={{
+                                          flex: 1,
+                                          backgroundColor: 'rgba(255,255,255,0.03)',
+                                          border: isFileExpanded ? '1px solid rgba(129, 140, 248, 0.4)' : '1px solid rgba(255,255,255,0.06)',
+                                          borderRadius: '6px',
+                                          padding: '8px 12px',
+                                          cursor: 'pointer',
+                                          display: 'flex',
+                                          justifyContent: 'space-between',
+                                          alignItems: 'center'
+                                        }}
+                                      >
+                                        <span style={{ color: '#cbd5e1', fontSize: '0.75rem', fontWeight: 'semibold', wordBreak: 'break-all' }}>
+                                          📁 {group.filePath.split(/[\\/]/).pop()}
+                                        </span>
+                                        <span style={{ fontSize: '0.65rem', color: 'rgba(255,255,255,0.4)' }}>
+                                          {group.occurrences} {isFileExpanded ? '▼' : '►'}
+                                        </span>
+                                      </div>
+                                    </div>
+
+                                    {/* Lines Branch */}
+                                    {isFileExpanded && (
+                                      <div style={{
+                                        marginLeft: '24px',
+                                        paddingLeft: '12px',
+                                        borderLeft: '1px solid rgba(255,255,255,0.1)',
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        gap: '6px',
+                                        marginTop: '2px'
+                                      }}>
+                                        {group.list.map((usage, uIdx) => {
+                                          const isLastUsage = uIdx === group.list.length - 1;
+                                          return (
+                                            <div key={uIdx} style={{
+                                              display: 'flex',
+                                              alignItems: 'center',
+                                              gap: '8px'
+                                            }}>
+                                              <span style={{ color: 'rgba(255,255,255,0.25)', fontFamily: 'monospace', fontSize: '0.80rem', userSelect: 'none' }}>
+                                                {isLastUsage ? '└─' : '├─'}
+                                              </span>
+                                              <div style={{
+                                                flex: 1,
+                                                backgroundColor: 'rgba(0,0,0,0.2)',
+                                                border: '1px solid rgba(255,255,255,0.04)',
+                                                borderRadius: '4px',
+                                                padding: '6px 8px',
+                                                fontSize: '0.7rem'
+                                              }}>
+                                                <div style={{ display: 'flex', justifyContent: 'space-between', color: '#9ca3af', fontWeight: '500' }}>
+                                                  <span>Line <strong style={{ color: '#34d399' }}>{usage.line}</strong> | &lt;{usage.component} /&gt;</span>
+                                                </div>
+                                                <div style={{ marginTop: '2px', color: '#4b5563', fontFamily: 'monospace', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                                  {usage.source}
+                                                </div>
+                                              </div>
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

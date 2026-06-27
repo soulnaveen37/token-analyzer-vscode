@@ -35,9 +35,15 @@ export class AnalyzerService {
           violations.forEach((v) => usageRegistry.registerViolation(v));
         } else if (['js', 'jsx', 'ts', 'tsx'].includes(ext)) {
           logger.debug(`Analyzing JS/TSX file for usages: ${filePath}`);
-          const { usages, violations } = await this.reactVisitor.visit(filePath, content, tokenRegistry);
+          const { usages, violations, tailwindClasses, componentInstances } = await this.reactVisitor.visit(filePath, content, tokenRegistry);
           usages.forEach((u) => usageRegistry.register(u));
           violations.forEach((v) => usageRegistry.registerViolation(v));
+          if (tailwindClasses) {
+            tailwindClasses.forEach((c) => usageRegistry.registerTailwindClass(c));
+          }
+          if (componentInstances) {
+            componentInstances.forEach((i) => usageRegistry.registerComponentInstance(i));
+          }
         }
       } catch (err: unknown) {
         logger.error(`Error analyzing file: ${filePath}`, err as Error);

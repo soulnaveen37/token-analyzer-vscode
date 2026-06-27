@@ -1,0 +1,4 @@
+# Override dashboard/.gitignore so npm packages dashboard/dist
+node_modules
+src
+public
