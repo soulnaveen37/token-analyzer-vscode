@@ -1,0 +1,87 @@
+{
+  "name": "token-analyzer-vscode",
+  "displayName": "Design Token Analyzer",
+  "description": "Static code analysis tool for auditing hardcoded spacing, colors, radii, and typography to align with design token systems.",
+  "version": "1.0.0",
+  "publisher": "soulnaveen37",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Linters",
+    "Visualization",
+    "Other"
+  ],
+  "activationEvents": [],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "token-analyzer.analyze",
+        "title": "Token Analyzer: Analyze Project",
+        "category": "Design Tokens"
+      },
+      {
+        "command": "token-analyzer.validate",
+        "title": "Token Analyzer: Validate Project",
+        "category": "Design Tokens"
+      },
+      {
+        "command": "token-analyzer.openDashboard",
+        "title": "Token Analyzer: Open Dashboard",
+        "category": "Design Tokens"
+      },
+      {
+        "command": "token-analyzer.refresh",
+        "title": "Token Analyzer: Refresh Diagnostics",
+        "category": "Design Tokens"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "token-analyzer-sidebar",
+          "title": "Token Analyzer",
+          "icon": "resources/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "token-analyzer-sidebar": [
+        {
+          "id": "token-analyzer-navigation",
+          "name": "Navigation"
+        },
+        {
+          "id": "token-analyzer-status",
+          "name": "Project Status"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Design Token Analyzer",
+      "properties": {
+        "tokenAnalyzer.autoScan": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically run analysis scans on file save."
+        },
+        "tokenAnalyzer.showNotifications": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show workspace notification alerts for scan status."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.90.0",
+    "typescript": "^5.0.0"
+  }
+}
